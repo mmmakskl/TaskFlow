@@ -6,7 +6,7 @@ import json
 import logging
 import time
 from collections.abc import AsyncIterator
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from datetime import time as day_time
 from pathlib import Path
 from typing import Any, Literal
@@ -35,11 +35,11 @@ from app.services.rules import DomainError
 from app.services.settings import SettingsService
 from app.services.tasks import TaskService
 from app.services.templates import TaskTemplateService
-from app.utils.time import utcnow
+from app.utils.time import utcnow, week_bounds
 
 logger = logging.getLogger(__name__)
 STATIC_INDEX = Path(__file__).parent / "static" / "index.html"
-STATIC_ASSETS = ("miniapp.css", "activity.js", "miniapp.js")
+STATIC_ASSETS = ("miniapp.css", "redesign.css", "activity.js", "miniapp.js")
 
 
 def miniapp_html() -> str:
@@ -54,6 +54,7 @@ class TaskInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     title: str = Field(min_length=1, max_length=200)
+    priority: Literal["LOW", "MEDIUM", "HIGH"] = "MEDIUM"
     target: TaskTarget = TaskTarget.SELF
     proposed_points: int | None = Field(default=None, ge=1, le=10000)
     deadline: date | None = None
@@ -75,6 +76,7 @@ class TaskEdit(BaseModel):
 
     version: int = Field(ge=1)
     title: str | None = Field(default=None, min_length=1, max_length=200)
+    priority: Literal["LOW", "MEDIUM", "HIGH"] | None = None
     deadline: date | None = None
     estimated_minutes: int | None = Field(default=None, ge=1, le=10080)
     comment: str | None = Field(default=None, max_length=1500)
@@ -233,6 +235,7 @@ def task_json(task: Task, names: dict[int, str]) -> dict[str, Any]:
         else ("PEER" if task.owner_user_id != task.creator_user_id else "SELF"),
         "kind": task.kind,
         "status": task.status,
+        "priority": task.priority,
         "owner": names.get(task.owner_user_id, "Участник"),
         "creator": names.get(task.creator_user_id, "Участник"),
         "proposal_by": names.get(task.proposal_by_user_id, "Участник"),
@@ -356,6 +359,8 @@ def create_router(settings: Settings, factory: async_sessionmaker[AsyncSession])
         label, scores = await results.week()
         _, pending_count = await tasks.repo.pending_next(actor)
         active_tasks, active_count = await tasks.repo.list(actor, "active", scope="mine")
+        week_start, week_end = week_bounds(utcnow(), settings.default_timezone)
+        status_counts = await tasks.repo.dashboard_counts(actor, week_start, week_end)
         return {
             "user": {
                 "id": actor.id,
@@ -385,6 +390,7 @@ def create_router(settings: Settings, factory: async_sessionmaker[AsyncSession])
             },
             "pending_count": pending_count,
             "active_count": active_count,
+            "status_counts": status_counts,
             "active_preview": [
                 task_json(t, {actor.id: actor.display_name, peer.id: peer.display_name})
                 for t in active_tasks[:3]
@@ -447,6 +453,29 @@ def create_router(settings: Settings, factory: async_sessionmaker[AsyncSession])
                 if summary
                 else None
             ),
+        }
+
+    @router.get("/api/miniapp/tasks/calendar")
+    async def task_calendar(
+        day: date,
+        page: int = Query(default=0, ge=0, le=100000),
+        actor: User = Depends(actor_dependency),
+        session: AsyncSession = Depends(session_dependency),
+    ) -> dict[str, Any]:
+        start = datetime.combine(day, day_time.min, ZoneInfo(actor.timezone))
+        end = datetime.combine(day + timedelta(days=1), day_time.min, ZoneInfo(actor.timezone))
+        task_service, _, _ = services(session)
+        rows, count = await task_service.repo.calendar_day(actor, start, end, page)
+        names = {user.id: user.display_name for user in await task_service.user_repo.participants()}
+        tags = await ActivityRepository(session).task_tags([task.id for task in rows])
+        return {
+            "items": [
+                {**task_json(task, names), "tags": [tag_json(tag) for tag in tags.get(task.id, [])]}
+                for task in rows
+            ],
+            "count": count,
+            "page": min(page, max(0, (count - 1) // 20)),
+            "page_size": 20,
         }
 
     @router.get("/api/miniapp/tasks/{parent_id}/attachable")
@@ -606,6 +635,7 @@ def create_router(settings: Settings, factory: async_sessionmaker[AsyncSession])
             parent_task_id=body.parent_task_id,
             parent_version=body.parent_version,
             tag_ids=body.tag_ids,
+            priority=body.priority,
         )
         names = {user.id: user.display_name for user in await task_service.repo.users()}
         return task_json(task, names)
@@ -786,6 +816,33 @@ def create_router(settings: Settings, factory: async_sessionmaker[AsyncSession])
                     ],
                 }
                 for start_date, label, scores in rows
+            ]
+        }
+
+    @router.get("/api/miniapp/results/monthly")
+    async def result_monthly(
+        months: int = Query(default=6),
+        actor: User = Depends(actor_dependency),
+        session: AsyncSession = Depends(session_dependency),
+    ) -> dict[str, Any]:
+        _, _, result_service = services(session)
+        rows = await result_service.monthly(months)
+        return {
+            "months": [
+                {
+                    "month": month,
+                    "scores": [
+                        {
+                            "user_id": user.id,
+                            "name": user.display_name,
+                            "earned": earned,
+                            "lost": lost,
+                            "net": earned - lost,
+                        }
+                        for user, earned, lost in scores
+                    ],
+                }
+                for month, scores in rows
             ]
         }
 

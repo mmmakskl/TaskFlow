@@ -1,7 +1,7 @@
 const tg = window.Telegram?.WebApp;
 let renderVersion = 0;
 let modalRequest = 0;
-const state = { page: "home", scope: "mine", filter: "all", pageIndex: 0, templatePage: 0, week: 0, historyPage: 0 };
+const state = { page: "home", scope: "mine", filter: "all", pageIndex: 0, templatePage: 0, week: 0, historyPage: 0, homeFilter: "all", calendarDay: null, calendarPage: 0 };
 const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
 const fmt = value => Number(value || 0).toLocaleString("ru-RU");
 const requestKey = () => crypto.randomUUID();
@@ -25,7 +25,7 @@ const iconPaths = {
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   book: '<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v17H6.5A2.5 2.5 0 0 0 4 22z"/><path d="M4 5.5v14A2.5 2.5 0 0 1 6.5 17H20"/>',
   warning: '<path d="M10.3 4.7 2.8 18a2 2 0 0 0 1.7 3h15a2 2 0 0 0 1.7-3L13.7 4.7a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4M12 17h.01"/>',
-  settings: '<circle cx="12" cy="12" r="3"/><path d="m19.4 15 .1.1 1.4 1.1-1.4 2.4-1.7-.7a8 8 0 0 1-1.6.9l-.3 1.8h-2.8l-.3-1.8a8 8 0 0 1-1.6-.9l-1.7.7-1.4-2.4 1.4-1.1a8 8 0 0 1 0-1.9L6.1 12l1.4-2.4 1.7.7a8 8 0 0 1 1.6-.9l.3-1.8h2.8l.3 1.8a8 8 0 0 1 1.6.9l1.7-.7 1.4 2.4-1.4 1.1a8 8 0 0 1-.1 1.9Z" transform="translate(-1 -1)"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M10 2h4l.5 2.4 1.8.8 2-1.3 2.8 2.8-1.3 2 .8 1.8L22 10v4l-2.4.5-.8 1.8 1.3 2-2.8 2.8-2-1.3-1.8.8L14 22h-4l-.5-2.4-1.8-.8-2 1.3-2.8-2.8 1.3-2-.8-1.8L2 14v-4l2.4-.5.8-1.8-1.3-2 2.8-2.8 2 1.3 1.8-.8Z"/>',
   pin: '<path d="M16 3 8 5l-4-2v16l4 2 8-2 4 2V5z"/><path d="M8 5v16M16 3v16"/>',
   people: '<circle cx="9" cy="8" r="3"/><path d="M3 20v-1a6 6 0 0 1 12 0v1zM16 5.5a3 3 0 0 1 0 5.8M18 14a5 5 0 0 1 3 4.6V20h-4"/>',
   check: '<path d="m5 12 4 4L19 6"/>',
@@ -83,38 +83,119 @@ function showError(error) {
 }
 function nav() {
   const items = [["home","home","Главная"],["tasks","tasks","Задачи"],["activity","calendar","Активность"],["more","settings","Ещё"]];
-  document.getElementById("nav").innerHTML = items.map(([id, glyph, label]) =>
-    `<button class="nav ${state.page === id ? "active" : ""} ${id === "new" ? "add" : ""}" aria-label="${label}" onclick="${id === "new" ? "openTaskForm()" : `go('${id}')`}"><b>${icon(glyph, 21)}</b><span>${label}</span></button>`).join("");
+  const container = document.getElementById("nav");
+  if (!container.childElementCount) {
+    container.innerHTML = `<span class="nav-indicator" aria-hidden="true"></span>` + items.map(([id, glyph, label]) =>
+      `<button class="nav" aria-label="${label}" onclick="go('${id}')"><b>${icon(glyph, 21)}</b><span>${label}</span></button>`).join("");
+  }
+  const active = items.findIndex(([id]) => id === state.page);
+  container.style.setProperty("--index", Math.max(0, active < 0 ? 3 : active));
+  container.querySelectorAll("button.nav").forEach((button, index) => {
+    button.classList.toggle("active", index === (active < 0 ? 3 : active));
+    button.setAttribute("aria-current", index === (active < 0 ? 3 : active) ? "page" : "false");
+  });
 }
 function go(page) { modalRequest++; state.page = page; state.pageIndex = 0; render(); }
 function taskRow(task) {
   const [label, color] = statusInfo[task.status] || statusInfo.BACKLOG;
+  const priority = {LOW: ["Низкий", "low"], MEDIUM: ["Средний", "medium"], HIGH: ["Высокий", "high"]}[task.priority] || ["Средний", "medium"];
+  const overdue = task.deadline && !["DONE", "CANCELLED"].includes(task.status) && new Date(task.deadline).getTime() < Date.now();
   const epic = task.subtask_summary?.count ? `<div class="task-meta"><span>${icon("tasks", 13)} ${task.subtask_summary.done_count}/${task.subtask_summary.count} подзадач</span><span>Детали · ✦ ${fmt(task.subtask_summary.agreed_points)}</span></div>` : "";
-  return `<article class="task-card" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();taskDetail(${task.id})}" onclick="taskDetail(${task.id})"><div class="check" aria-hidden="true"></div><div class="task-body"><div class="task-title">${task.kind === "SHARED" ? `${icon("people", 16)} ` : ""}${esc(task.title)}</div><div class="task-meta"><span class="badge ${color}">${label}</span><span>${icon("clock", 13)} ${task.deadline ? esc(formatDate(task.deadline)) : "Без срока"}</span>${task.owner ? `<span>· ${esc(task.owner)}</span>` : ""}</div>${(task.tags||[]).map(tag=>`<span class="tag-chip">${esc(tag.name)}</span>`).join("")}${epic}</div>${task.points ? `<div class="task-points">✦ ${fmt(task.points)}</div>` : ""}</article>`;
+  return `<article class="task-card" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();taskDetail(${task.id})}" onclick="taskDetail(${task.id})"><div class="task-body"><div class="task-badges"><span class="priority-badge ${priority[1]}">${priority[0]}</span>${task.kind === "SHARED" ? '<span class="priority-badge shared">Вместе</span>' : ""}${overdue ? '<span class="priority-badge overdue">Просрочено</span>' : ""}</div><div class="task-title">${esc(task.title)}</div><div class="task-meta"><span class="badge ${color}">${label}</span><span>${icon("clock", 13)} ${task.deadline ? esc(formatDate(task.deadline)) : "Без срока"}</span>${task.owner ? `<span>· ${esc(task.owner)}</span>` : ""}</div>${(task.tags||[]).map(tag=>`<span class="tag-chip">${esc(tag.name)}</span>`).join("")}${epic}</div>${task.points ? `<div class="task-points">${fmt(task.points)} ✦</div>` : ""}</article>`;
 }
 function personCard(score, ownId) {
   const percent = Math.max(0, Math.min(100, Math.round(score.net * 100 / score.target)));
   return `<div class="person-card"><div class="person-head"><span class="avatar">${icon("user", 16)}</span>${score.user_id === ownId ? "ТВОЙ ПРОГРЕСС" : esc(score.name.toUpperCase())}</div><div class="person-points">${fmt(score.net)} <small>/ ${fmt(score.target)}</small></div><div class="mini-bar"><i style="width:${percent}%;background:${score.user_id === ownId ? "#3988f7" : "#27b889"}"></i></div></div>`;
 }
+function animateProgressRing(targetPercent) {
+  const ring = document.querySelector(".goal-ring");
+  if (!ring?.style || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ||
+      typeof requestAnimationFrame !== "function") return;
+  ring.style.setProperty("--progress", "0%");
+  let start = null;
+  function frame(time) {
+    if (!ring.isConnected) return;
+    if (start === null) start = time;
+    const position = Math.min(1, (time - start) / 720);
+    const eased = 1 - (1 - position) ** 3;
+    ring.style.setProperty("--progress", `${(targetPercent * eased).toFixed(1)}%`);
+    if (position < 1) requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}
+function localToday() {
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone:window.tfTimezone || "Europe/Moscow", year:"numeric", month:"2-digit", day:"2-digit" }).formatToParts(new Date());
+  const get = kind => parts.find(part => part.type === kind).value;
+  return `${get("year")}-${get("month")}-${get("day")}`;
+}
+function moveCalendarDay(day, offset) {
+  const date = new Date(`${day}T12:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + offset);
+  return date.toISOString().slice(0, 10);
+}
+function calendarDays(day) {
+  const date = new Date(`${day}T12:00:00Z`);
+  const monday = moveCalendarDay(day, -((date.getUTCDay() + 6) % 7));
+  return Array.from({ length:7 }, (_, index) => moveCalendarDay(monday, index));
+}
+function chooseCalendarDay(day) { state.calendarDay = day; state.calendarAll = false; state.calendarPage = 0; render(); }
+function shiftCalendarWeek(offset) { state.calendarDay = moveCalendarDay(state.calendarDay || localToday(), offset * 7); state.calendarAll = false; state.calendarPage = 0; render(); }
+function showAllCalendarDays() { state.calendarAll = true; state.pageIndex = 0; render(); }
+function setHomeFilter(value) { state.homeFilter = value; render(); }
+function calendarTaskVisible(task) {
+  const current = document.getElementById("profileName").textContent;
+  if (state.scope === "mine" && !(task.owner === current || task.kind === "SHARED")) return false;
+  if (state.scope === "peer" && task.owner === current && task.kind !== "SHARED") return false;
+  if (state.scope === "shared" && task.kind !== "SHARED") return false;
+  if (state.scope === "assigned" && !(task.creator === current && task.owner !== current)) return false;
+  if (state.filter === "work" && task.status !== "IN_PROGRESS") return false;
+  if (state.filter === "backlog" && task.status !== "BACKLOG") return false;
+  if (state.filter === "done" && task.status !== "DONE") return false;
+  if (state.filter === "active" && !["TODO","IN_PROGRESS","BACKLOG"].includes(task.status)) return false;
+  if (state.filter === "archive" && task.status !== "CANCELLED") return false;
+  if (state.filter === "overdue" && !(task.deadline && new Date(task.deadline).getTime() < Date.now() && !["DONE", "CANCELLED"].includes(task.status))) return false;
+  if (state.search && !task.title.toLocaleLowerCase("ru").includes(state.search.toLocaleLowerCase("ru"))) return false;
+  if (state.tagId && !(task.tags || []).some(tag => String(tag.id) === String(state.tagId))) return false;
+  return true;
+}
 async function homePage(renderToken = renderVersion) {
   const data = await api("/api/miniapp/bootstrap");
+  if (renderToken !== renderVersion) return;
   window.tfTimezone = data.user.timezone;
   document.getElementById("profileName").textContent = data.user.name;
-  const own = data.week.scores.find(s => s.user_id === data.user.id);
-  const percent = Math.max(0, Math.min(100, Math.round(own.net * 100 / own.target)));
+  const own = data.week.scores.find(score => score.user_id === data.user.id);
+  const counts = data.status_counts || {};
+  const total = ["backlog","todo","in_progress","done"].reduce((sum, status) => sum + (counts[status] || 0), 0);
+  const percent = total ? Math.round((counts.done || 0) * 100 / total) : 0;
   const active = data.active_preview || [];
+  let focus = active;
+  const filterName = {todo:"todo",in_progress:"work",backlog:"backlog",done:"done"}[state.homeFilter];
+  if (filterName) {
+    const response = await api(`/api/miniapp/tasks?scope=mine&filter=${filterName}&page=0`);
+    focus = response.items;
+  }
   if (renderToken !== renderVersion) return;
-  document.getElementById("view").innerHTML = `<div class="greeting"><div><div class="eyebrow">${esc(data.week.label)}</div><h1>Привет, ${esc(data.user.name)} 👋</h1></div><div class="week-chip">Эта неделя</div></div><section class="hero"><div class="hero-head"><div><div class="hero-label">ТВОЙ РЕЗУЛЬТАТ ЗА НЕДЕЛЮ</div><div class="hero-total">${fmt(own.net)} <small>/ ${fmt(own.target)} ✦</small></div></div><div class="goal-ring"><span>${percent}%</span></div></div><div class="progress"><i style="width:${percent}%"></i></div><div class="hero-foot"><span>${icon("check",14)} Задачи +${fmt(own.earned)}</span><span>${icon("warning",14)} Штрафы −${fmt(own.lost)}</span></div></section><div class="duo">${data.week.scores.map(s => personCard(s, data.user.id)).join("")}</div><div class="section-head"><h2>Мой фокус</h2><button class="text-btn" onclick="go('tasks')">Все задачи →</button></div><div class="metrics"><div class="stat"><div class="stat-icon">${icon("pin")}</div><div class="stat-num">${data.active_count}</div><div class="stat-label">Активные</div></div><div class="stat"><div class="stat-icon">${icon("inbox")}</div><div class="stat-num">${data.pending_count}</div><div class="stat-label">Согласование</div></div><div class="stat"><div class="stat-icon">✦</div><div class="stat-num">${fmt(own.net)}</div><div class="stat-label">Баллы недели</div></div></div><div class="section-head"><h2>Текущие задачи</h2><button class="text-btn" onclick="go('tasks')">Смотреть все →</button></div>${active.length ? active.map(taskRow).join("") : `<div class="empty"><b>${icon("sun",32)}</b>План свободен. Создай задачу или открой входящие.</div>`}<div class="section-head"><h2>Быстрый доступ</h2></div><div class="shortcuts"><button class="shortcut" onclick="go('inbox')"><span class="tile">${icon("inbox",18)}</span><span>Входящие<small>${data.pending_count} ждут ответа</small></span></button><button class="shortcut" onclick="go('templates')"><span class="tile">${icon("book")}</span><span>Шаблоны<small>Создать быстрее</small></span></button><button class="shortcut" onclick="openTaskForm()"><span class="tile">${icon("plus")}</span><span>Новая задача<small>Создать вручную</small></span></button><button class="shortcut" onclick="go('settings')"><span class="tile">${icon("settings")}</span><span>Настройки<small>Цель и часовой пояс</small></span></button></div>`;
+  const pills = [["all","Все",total],["todo","К выполнению",counts.todo || 0],["in_progress","В работе",counts.in_progress || 0],["backlog","Согласование",counts.backlog || 0],["done","Готово",counts.done_week || 0]];
+  document.getElementById("view").innerHTML = `<section class="home-intro"><p class="eyebrow">${esc(data.week.label)}</p><h1>Давайте сделаем<br>этот день продуктивным.</h1><p>Твои задачи и общие планы — в одном месте.</p></section><div class="home-grid"><section class="hero"><h2>Прогресс твоих задач</h2><div class="progress-layout"><div class="goal-ring" style="--progress:${percent}%"><strong>${percent}%</strong><small>готово</small></div><div class="progress-counts"><div><span>Всего задач</span><b>${total}</b></div><div><span>Закрыто за неделю</span><b>${counts.done_week || 0}</b></div><div><span>В работе / к выполнению</span><b>${(counts.in_progress || 0)+(counts.todo || 0)}</b></div><div><span>На согласовании</span><b>${counts.backlog || 0}</b></div></div></div></section><section class="pair-summary"><h2>Двое в деле · баллы</h2>${data.week.scores.map(score => personCard(score, data.user.id)).join("")}</section></div><div class="section-head"><h2>Твои задачи</h2><button class="text-btn" onclick="go('tasks')">Все задачи</button></div><div class="home-filters">${pills.map(([id,label,count]) => `<button class="home-filter ${state.homeFilter===id?"active":""}" onclick="setHomeFilter('${id}')"><b>${count}</b>${label}</button>`).join("")}</div><div class="task-grid">${focus.length ? focus.map(taskRow).join("") : `<div class="empty">В этом статусе пока нет задач.</div>`}</div><p class="preview-caption">Баллы недели учитывают начисления и штрафы. Общая задача приносит баллы обоим.</p>`;
+  animateProgressRing(percent);
 }
 async function tasksPage(renderToken = renderVersion) {
-  const params = new URLSearchParams({ scope: state.scope, filter: state.filter, page: state.pageIndex });
+  if (!state.calendarDay) state.calendarDay = localToday();
+  const day = state.calendarDay;
+  const selected = !state.calendarAll;
+  const params = new URLSearchParams({ scope:state.scope, filter:state.filter, page:state.pageIndex });
   if (state.search) params.set("search", state.search);
   if (state.tagId) params.set("tag_id", state.tagId);
-  const data = await api(`/api/miniapp/tasks?${params}`);
-  const summary = data.summary;
-  const tags = listItems(await api("/api/miniapp/tags"));
+  const [data, tagsResponse] = await Promise.all([
+    api(selected ? `/api/miniapp/tasks/calendar?day=${day}&page=${state.calendarPage}` : `/api/miniapp/tasks?${params}`),
+    api("/api/miniapp/tags")
+  ]);
   if (renderToken !== renderVersion) return;
-  document.getElementById("view").innerHTML = `<h1 class="page-title">Задачи</h1><p class="sub">Общий план для вас двоих</p>${summary ? `<div class="summary-row"><div class="summary-pill"><strong>${fmt(summary.todo_points)}</strong> к выполнению</div><div class="summary-pill"><strong>${fmt(summary.in_progress_points)}</strong> в работе</div><div class="summary-pill"><strong>${fmt(summary.planned_points)}</strong> план ✦</div></div>` : ""}<div class="field"><label for="taskSearch">Поиск</label><input id="taskSearch" type="search" value="${esc(state.search || "")}" onchange="setSearch(this.value)" placeholder="Название задачи"></div><div class="field"><label for="taskTagFilter">Тег</label><select id="taskTagFilter" onchange="state.tagId=this.value;state.pageIndex=0;render()"><option value="">Все теги</option>${tags.filter(t=>!t.archived).map(t=>`<option value="${t.id}" ${String(state.tagId||"")===String(t.id)?"selected":""}>${esc(t.name)}</option>`).join("")}</select><button class="text-btn" onclick="state.search='';state.tagId='';state.filter='all';state.scope='mine';state.pageIndex=0;render()">Очистить фильтры</button></div><div class="tabscope">${[["all","Все"],["mine","Мои"],["peer","Партнёра"],["shared","Общие"],["assigned","Создал"]].map(([key,label]) => `<button class="${state.scope === key ? "active" : ""}" onclick="setScope('${key}')">${label}</button>`).join("")}</div><div class="filters">${[["all","Все"],["active","Активные"],["work","В работе"],["backlog","Согласование"],["done","Готово"],["archive","Архив"],["overdue","Просроченные"]].map(([key,label]) => `<button class="${state.filter === key ? "active" : ""}" onclick="setFilter('${key}')">${label}</button>`).join("")}</div>${data.items.length ? data.items.map(taskRow).join("") : `<div class="empty"><b>${icon("sun",32)}</b>Здесь пока нет задач</div>`}<div class="modal-actions"><button class="secondary" ${data.page <= 0 ? "disabled" : ""} onclick="turnPage(-1)">← Назад</button><span class="summary-pill">${data.page + 1} · ${Math.max(1, Math.ceil(data.count / 5))}</span><button class="secondary" ${((data.page + 1) * 5 >= data.count) ? "disabled" : ""} onclick="turnPage(1)">Далее →</button></div><button class="primary" style="margin-top:14px" onclick="openTaskForm()">＋ Новая задача</button>`;
+  const tags = listItems(tagsResponse);
+  const items = selected ? data.items.filter(calendarTaskVisible) : data.items;
+  const days = calendarDays(day);
+  const weekday = date => new Intl.DateTimeFormat("ru-RU", {weekday:"short",timeZone:"UTC"}).format(new Date(`${date}T12:00:00Z`)).replace(".","");
+  document.getElementById("view").innerHTML = `<div class="page-heading"><div><p class="eyebrow">ПЛАН НА НЕДЕЛЮ</p><h1>Список задач</h1><p class="sub">Выбери день: сроки, завершённые и просроченные задачи.</p></div><button class="calendar-all" onclick="showAllCalendarDays()" aria-label="Показать все даты">${icon("calendar",20)}</button></div><div class="week-switch"><button onclick="shiftCalendarWeek(-1)" aria-label="Предыдущая неделя">‹</button><strong>${esc(new Intl.DateTimeFormat("ru-RU",{month:"long",year:"numeric",timeZone:"UTC"}).format(new Date(`${day}T12:00:00Z`)))}</strong><button onclick="shiftCalendarWeek(1)" aria-label="Следующая неделя">›</button></div><div class="calendar-strip">${days.map(value => `<button class="calendar-date ${selected && value===day?"active":""}" onclick="chooseCalendarDay('${value}')"><small>${weekday(value)}</small><b>${Number(value.slice(-2))}</b></button>`).join("")}</div><div class="task-layout"><section><div class="tabscope">${[["all","Все"],["mine","Мои"],["peer","Партнёра"],["shared","Общие"],["assigned","Создал"]].map(([key,label])=>`<button class="${state.scope===key?"active":""}" onclick="setScope('${key}')">${label}</button>`).join("")}</div><div class="filters">${[["all","Все"],["active","Активные"],["work","В работе"],["backlog","Согласование"],["done","Готово"],["archive","Архив"],["overdue","Просроченные"]].map(([key,label])=>`<button class="${state.filter===key?"active":""}" onclick="setFilter('${key}')">${label}</button>`).join("")}</div><div class="task-search">${icon("tasks",17)}<input id="taskSearch" type="search" value="${esc(state.search||"")}" onchange="setSearch(this.value)" placeholder="Найти задачу" aria-label="Поиск задачи"></div><div class="task-tag-filter"><select aria-label="Тег" onchange="state.tagId=this.value;state.pageIndex=0;render()"><option value="">Все теги</option>${tags.filter(tag=>!tag.archived).map(tag=>`<option value="${tag.id}" ${String(state.tagId||"")===String(tag.id)?"selected":""}>${esc(tag.name)}</option>`).join("")}</select><button class="text-btn" onclick="state.search='';state.tagId='';state.filter='all';state.scope='mine';state.pageIndex=0;render()">Сбросить</button></div><div class="section-head"><h2>${selected ? `Задачи · ${esc(new Intl.DateTimeFormat("ru-RU",{day:"numeric",month:"long",timeZone:"UTC"}).format(new Date(`${day}T12:00:00Z`)))}` : "Все даты"}</h2><span class="eyebrow">${selected?items.length:data.count} задач</span></div><div class="task-grid">${items.length ? items.map(taskRow).join("") : `<div class="empty">Здесь пока нет задач. Выбери другой день или сбрось фильтры.</div>`}</div><div class="modal-actions"><button class="secondary" ${(selected?data.page:state.pageIndex)<=0?"disabled":""} onclick="${selected?"state.calendarPage--;render()":"turnPage(-1)"}">← Назад</button><span class="summary-pill">${(selected?data.page:state.pageIndex)+1} · ${Math.max(1,Math.ceil(data.count/data.page_size))}</span><button class="secondary" ${!((selected?data.page:state.pageIndex)+1 < Math.ceil(data.count/data.page_size))?"disabled":""} onclick="${selected?"state.calendarPage++;render()":"turnPage(1)"}">Далее →</button></div></section><aside class="task-sidebar"><h3>Как устроен список</h3><p>Просроченные задачи стоят первыми. У выбранного дня видны задачи со сроком на эту дату и закрытые в этот день.</p><button class="secondary" onclick="showAllCalendarDays()">Показать все даты</button></aside></div>`;
 }
 function setSearch(value) {
   const previous = (state.search || "").trim();
@@ -123,8 +204,8 @@ function setSearch(value) {
   if (previous && !next) { state.scope = state.searchScope || "mine"; state.filter = state.searchFilter || "all"; }
   state.search = next; state.pageIndex = 0; render();
 }
-function setScope(value) { state.scope = value; state.pageIndex = 0; render(); }
-function setFilter(value) { state.filter = value; state.pageIndex = 0; render(); }
+function setScope(value) { state.scope = value; state.pageIndex = 0; state.calendarPage = 0; render(); }
+function setFilter(value) { state.filter = value; state.pageIndex = 0; state.calendarPage = 0; render(); }
 function turnPage(delta) { state.pageIndex = Math.max(0, state.pageIndex + delta); render(); }
 
 async function taskDetail(id, activityReturn = null) {
@@ -151,7 +232,7 @@ async function taskDetail(id, activityReturn = null) {
       : `<div class="section-head"><h2>Подзадачи · ${t.subtask_summary.done_count}/${t.subtask_summary.count}</h2></div><div class="panel"><div class="setting-row"><span>Прогресс</span><b>${t.subtask_summary.progress}%</b></div><div class="setting-row"><span>Сумма согласованных оценок</span><b>✦ ${fmt(t.subtask_summary.agreed_points)}</b></div><div class="setting-row"><span>Бонус эпика</span><b>${t.bonus_points ? `✦ ${fmt(t.bonus_points)}` : "Согласуется отдельно"}</b></div></div>${t.children.map(c => {const [cl,cc]=statusInfo[c.status]||statusInfo.BACKLOG;return `<div class="task-card" onclick="taskDetail(${c.id})"><div class="task-body"><div class="task-title">${esc(c.title)}</div><div class="task-meta"><span class="badge ${cc}">${cl}</span><span>${c.points ? `✦ ${fmt(c.points)}` : "Оценка на согласовании"}</span></div></div>${t.can_manage && !["DONE","CANCELLED"].includes(t.status)?`<button class="text-btn" onclick="event.stopPropagation();detachSubtask(${t.id},${t.version},${c.id},${c.version})">Убрать</button>`:""}</div>`}).join("")}${t.can_manage && !["DONE","CANCELLED"].includes(t.status) ? `<button class="primary" style="margin-top:8px" onclick="createSubtask(${t.id},${t.version})">＋ Создать подзадачу</button><button class="secondary" style="margin-top:8px" onclick="attachSubtaskForm(${t.id},${t.version})">↳ Добавить существующую задачу</button>` : ""}`;
     const blockerSection = t.blockers.length ? `<div class="section-head"><h2>Заблокировано</h2></div><div class="panel">${t.blockers.map(b=>`<div class="setting-row"><span>${esc(b.title)}</span><b>${statusInfo[b.status]?.[0]||b.status}</b></div>`).join("")}</div>` : "";
     const linkSection = `<div class="section-head"><h2>Связанные задачи</h2></div><div class="panel">${t.links.map(link=>`<div class="setting-row"><button class="text-btn" onclick="taskDetail(${link.task_id})">${link.kind === "DEPENDS_ON" ? "Зависит от" : "Связана с"}: ${esc(link.title)}</button>${t.can_manage?`<button class="text-btn" onclick="removeTaskLink(${link.id},${link.version},${t.id})">Убрать</button>`:""}</div>`).join("")||`<div class="setting-row"><span>Пока нет связей</span></div>`}</div>${t.can_manage ? `<button class="secondary" style="margin-top:8px" onclick="createTaskLinkForm(${t.id},${t.version})">＋ Связать задачу</button>` : ""}`;
-    openModal("Задача", `${activityReturn ? `<button class="text-btn" onclick="activityDay(${activityReturn.tracker},'${activityReturn.date}',${activityReturn.page})">← К выбранному дню</button>` : ""}<div class="badge ${color}">${label}</div><h2 style="font-size:20px;margin:12px 0">${esc(t.title)}</h2><div class="panel"><div class="setting-row"><span>Теги</span><b>${(t.tags||[]).map(tag=>esc(tag.name)).join(", ") || "Нет"}</b></div><div class="setting-row"><span>Исполнители</span><b>${esc(t.participants.join(", "))}</b></div><div class="setting-row"><span>Оценка</span><b>${t.points ? `✦ ${fmt(t.points)}${t.kind === "SHARED" ? " каждому" : ""}` : "На оценку"}</b></div><div class="setting-row"><span>Дедлайн</span><b>${t.deadline ? esc(formatDate(t.deadline,{day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit"})) : "Без срока"}</b></div><div class="setting-row"><span>План</span><b>${t.estimated_minutes || "—"} мин.</b></div><div class="setting-row"><span>Предложил</span><b>${esc(t.proposal_by)}</b></div>${t.awarded_points ? `<div class="setting-row"><span>Начислено</span><b>✦ ${fmt(t.awarded_points)}</b></div>` : ""}${t.template_snapshot?.quantity ? `<div class="setting-row"><span>Объём по шаблону</span><b>${esc(templateVolumeText(t.template_snapshot))}</b></div>` : ""}</div>${t.comment ? `<p class="sub" style="margin-top:12px">${esc(t.comment)}</p>` : ""}${blockerSection}${subtaskSection}${linkSection}<div style="display:grid;gap:8px;margin-top:14px">${actions.join("")}${t.can_manage ? `<button class="secondary" onclick="editEntityTags('tasks',${t.id},${t.version})">Теги</button>` : ""}${editable ? `<button class="secondary" onclick="openTaskForm(${t.id})">${icon("edit",16)} Изменить</button>` : ""}${editable ? `<button class="danger" onclick="confirmTaskAction(${t.id},${t.version},'CANCELLED')">В архив</button>` : ""}</div>`);
+    openModal("Задача", `${activityReturn ? `<button class="text-btn" onclick="activityDay(${activityReturn.tracker},'${activityReturn.date}',${activityReturn.page})">← К выбранному дню</button>` : ""}<div class="badge ${color}">${label}</div><h2 style="font-size:20px;margin:12px 0">${esc(t.title)}</h2><div class="panel"><div class="setting-row"><span>Теги</span><b>${(t.tags||[]).map(tag=>esc(tag.name)).join(", ") || "Нет"}</b></div><div class="setting-row"><span>Исполнители</span><b>${esc(t.participants.join(", "))}</b></div><div class="setting-row"><span>Приоритет</span><b>${{LOW:"Низкий",MEDIUM:"Средний",HIGH:"Высокий"}[t.priority]||"Средний"}</b></div><div class="setting-row"><span>Оценка</span><b>${t.points ? `✦ ${fmt(t.points)}${t.kind === "SHARED" ? " каждому" : ""}` : "На оценку"}</b></div><div class="setting-row"><span>Дедлайн</span><b>${t.deadline ? esc(formatDate(t.deadline,{day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit"})) : "Без срока"}</b></div><div class="setting-row"><span>План</span><b>${t.estimated_minutes || "—"} мин.</b></div><div class="setting-row"><span>Предложил</span><b>${esc(t.proposal_by)}</b></div>${t.awarded_points ? `<div class="setting-row"><span>Начислено</span><b>✦ ${fmt(t.awarded_points)}</b></div>` : ""}${t.template_snapshot?.quantity ? `<div class="setting-row"><span>Объём по шаблону</span><b>${esc(templateVolumeText(t.template_snapshot))}</b></div>` : ""}</div>${t.comment ? `<p class="sub" style="margin-top:12px">${esc(t.comment)}</p>` : ""}${blockerSection}${subtaskSection}${linkSection}<div style="display:grid;gap:8px;margin-top:14px">${actions.join("")}${t.can_manage ? `<button class="secondary" onclick="editEntityTags('tasks',${t.id},${t.version})">Теги</button>` : ""}${editable ? `<button class="secondary" onclick="openTaskForm(${t.id})">${icon("edit",16)} Изменить</button>` : ""}${editable ? `<button class="danger" onclick="confirmTaskAction(${t.id},${t.version},'CANCELLED')">В архив</button>` : ""}</div>`);
   } catch (error) { toast(error.message); }
 }
 function templateUsageField(template) {
@@ -194,7 +275,8 @@ async function openTaskForm(id = 0, task = null, templateId = 0, parent = null) 
   const fields = editing
     ? `<input type="hidden" name="version" value="${task.version}"><div class="field"><label>Название · изменение потребует повторного согласования</label><input name="title" maxlength="200" required value="${esc(task.title)}"></div><div class="field"><label>Дедлайн</label><input name="deadline" type="date" value="${task.deadline ? task.deadline.slice(0,10) : ""}"></div><div class="field"><label>План, минут</label><input name="estimated_minutes" type="number" min="1" max="10080" value="${task.estimated_minutes || ""}"></div><div class="field"><label>Комментарий</label><textarea name="comment" maxlength="1500">${esc(task.comment || "")}</textarea></div>`
     : `<input type="hidden" name="operation_key" value="${requestKey()}">${parent ? `<input type="hidden" name="parent_task_id" value="${parent.id}"><input type="hidden" name="parent_version" value="${parent.version}"><div class="setting-row"><span>Подзадача для эпика</span><b>${esc(parent.title || `#${parent.id}`)}</b></div>` : ""}<div class="field"><label>Название задачи</label><input name="title" maxlength="200" required value="${esc(template?.title || "")}" placeholder="Например, подготовить презентацию"></div><div class="field"><label>${parent ? "Исполнитель · как в эпике" : "Для кого"}</label><div class="choice-row">${[["SELF","Себе"],["PEER","Партнёру"],["SHARED","Вместе"]].map(([value,label]) => `<button type="button" class="choice ${value === (parent?.target || "SELF") ? "selected" : ""}" data-target="${value}" ${parent ? "disabled" : ""} onclick="selectTarget(this)">${label}</button>`).join("")}</div><input type="hidden" name="target" value="${parent?.target || "SELF"}"></div>${usage.field}${priceInput}<div class="field"><label>Дедлайн</label><input name="deadline" type="date"></div><div class="field"><label>План, минут</label><input name="estimated_minutes" type="number" min="1" max="10080" value="${template?.estimated_minutes || ""}"></div><div class="field"><label>Комментарий</label><textarea name="comment" maxlength="1500"></textarea></div>${template ? `<input type="hidden" name="template_id" value="${template.id}"><input type="hidden" name="template_version" value="${template.version}">` : ""}`;
-  openModal(editing ? "Изменить задачу" : "Новая задача", `<form onsubmit="saveTask(event,${id})">${fields}${tagFields}<div class="modal-actions"><button type="button" class="secondary" onclick="closeModal()">Отмена</button><button type="submit" class="primary" ${usage.volume?"disabled":""}>${editing ? "Сохранить" : "Создать задачу"}</button></div></form>`);
+  const priorityField = `<div class="field"><label>Приоритет</label><select name="priority">${[["LOW","Низкий"],["MEDIUM","Средний"],["HIGH","Высокий"]].map(([value,label])=>`<option value="${value}" ${(task?.priority||"MEDIUM")===value?"selected":""}>${label}</option>`).join("")}</select></div>`;
+  openModal(editing ? "Изменить задачу" : "Новая задача", `<form onsubmit="saveTask(event,${id})">${fields}${priorityField}${tagFields}<div class="modal-actions"><button type="button" class="secondary" onclick="closeModal()">Отмена</button><button type="submit" class="primary" ${usage.volume?"disabled":""}>${editing ? "Сохранить" : "Создать задачу"}</button></div></form>`);
 }
 function selectTarget(button) {
   button.parentNode.querySelectorAll(".choice").forEach(item => item.classList.remove("selected"));
@@ -208,12 +290,12 @@ async function saveTask(event, id) {
   try {
     const tag_ids = new FormData(event.target).getAll("tag_id").map(Number);
     if (id) {
-      const body = { tag_ids, version: Number(data.version), title: data.title, deadline: date,
+      const body = { tag_ids, version: Number(data.version), title: data.title, deadline: date, priority: data.priority,
         estimated_minutes: data.estimated_minutes ? Number(data.estimated_minutes) : null,
         comment: data.comment || null };
       await api(`/api/miniapp/tasks/${id}`, { method: "PATCH", body });
     } else {
-      const body = { tag_ids, title: data.title, target: data.target,
+      const body = { tag_ids, title: data.title, target: data.target, priority: data.priority,
         proposed_points: data.proposed_points ? Number(data.proposed_points) : null,
         deadline: date, estimated_minutes: data.estimated_minutes ? Number(data.estimated_minutes) : null,
         template_quantity: data.template_quantity ? Number(data.template_quantity) : null,
@@ -329,9 +411,10 @@ function trendUserCard(user, weeks) {
     <div class="trend-subtotals"><span>${icon("check", 13)} Начислено <b>+${fmt(totals.earned)}</b></span><span>${icon("warning", 13)} Штрафы <b>−${fmt(totals.lost)}</b></span></div></article>`;
 }
 async function starsPage(renderToken = renderVersion) {
-  const [trend, history] = await Promise.all([
+  const [trend, history, monthly] = await Promise.all([
     api(`/api/miniapp/results/trend?weeks=${state.trendWeeks || 5}`),
-    api(`/api/miniapp/results/history?page=${state.historyPage}`)
+    api(`/api/miniapp/results/history?page=${state.historyPage}`),
+    api(`/api/miniapp/results/monthly?months=${state.months || 6}`)
   ]);
   const weeks = trend.weeks;
   const users = weeks[0]?.scores || [];
@@ -350,6 +433,8 @@ async function starsPage(renderToken = renderVersion) {
       <div class="chart-legend">${users.map((user,index)=>`<span><i class="legend-dot person-${index}"></i>${esc(user.name)}</span>`).join("")}</div>${weeklyNetChart(weeks)}
       <p class="chart-caption">Итог = начисления − штрафы. Суммы считают закрытые баллы и компенсации по дате события.</p>
     </section>
+    <div class="section-head"><h2>По месяцам</h2><select class="month-select" aria-label="Период по месяцам" onchange="state.months=Number(this.value);render()">${[3,6,12].map(count=>`<option value="${count}" ${(state.months||6)===count?"selected":""}>${count} мес.</option>`).join("")}</select></div>
+    <div class="monthly-grid">${monthly.months.map(month=>`<article class="monthly-card"><h3>${esc(new Intl.DateTimeFormat("ru-RU",{month:"long",year:"numeric",timeZone:"UTC"}).format(new Date(`${month.month}-01T12:00:00Z`)))}</h3>${month.scores.map(score=>`<div><span>${esc(score.name)}</span><b>${fmt(score.net)} ✦</b></div>`).join("")}</article>`).join("")}</div>
     <div class="section-head"><h2>Недели</h2><span class="badge">${weeks.length} недель</span></div>${weeklyRows}
     <div class="section-head"><h2>История баллов</h2><span class="badge">Страница ${history.page+1}</span></div>
     <div class="panel">${history.items.length ? history.items.map(week=>`<div class="setting-row"><span>${icon("calendar",15)} ${esc(week.label)}<small>${week.scores.map(score=>`${esc(score.name)} ${fmt(score.net)} ✦`).join(" · ")}</small></span></div>`).join("") : `<div class="empty">История появится после первых начислений</div>`}</div>

@@ -9,7 +9,8 @@ const source = fs.readFileSync(path.join(__dirname, '../../app/web/static/activi
 function element() {
   const classes = new Set();
   return {
-    innerHTML: '', textContent: '', dataset: {},
+    innerHTML: '', textContent: '', dataset: {}, childElementCount: 0,
+    style: { setProperty() {} }, querySelectorAll: () => [],
     classList: {
       add: name => classes.add(name),
       remove: name => classes.delete(name),
@@ -87,7 +88,7 @@ function harness() {
     Intl,
   });
   vm.runInContext(source, context);
-  vm.runInContext("window.Telegram.WebApp.initData = 'valid'; state.page = 'tasks'; state.scope = 'mine'; state.filter = 'active'; state.pageIndex = 2", context);
+  vm.runInContext("window.Telegram.WebApp.initData = 'valid'; state.page = 'tasks'; state.scope = 'mine'; state.filter = 'active'; state.pageIndex = 2; state.calendarAll = true", context);
   return { context, nodes, task, requests, setFailAction: value => { failAction = value; } };
 }
 
@@ -112,7 +113,7 @@ test('status change keeps the subtask card open and preserves the task list loca
   assert.match(nodes.modal.innerHTML, /К выполнению/);
   assert.match(nodes.modal.innerHTML, /onclick="taskAction\(12,3,'IN_PROGRESS'\)"/);
   vm.runInContext('closeModal()', context);
-  assert.match(nodes.view.innerHTML, /Задачи/);
+  assert.match(nodes.view.innerHTML, /Список задач/);
   assert.equal(vm.runInContext('state.pageIndex', context), 2);
 });
 
@@ -125,7 +126,7 @@ test('status change from the overview keeps the subtask open above the overview'
 
   assert.equal(nodes.modalWrap.classList.contains('open'), true);
   assert.match(nodes.modal.innerHTML, /В работе/);
-  assert.match(nodes.view.innerHTML, /Мой фокус/);
+  assert.match(nodes.view.innerHTML, /Твои задачи/);
   assert.equal(vm.runInContext('state.page', context), 'home');
 });
 

@@ -87,6 +87,7 @@ class Task(TimestampMixin, Base):
     deadline: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     estimated_minutes: Mapped[int | None] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(String(20), default=TaskStatus.BACKLOG)
+    priority: Mapped[str] = mapped_column(String(6), default="MEDIUM", server_default="MEDIUM")
     rated_points: Mapped[int | None] = mapped_column(Integer)
     rated_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     rated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -117,6 +118,7 @@ class Task(TimestampMixin, Base):
             name="ck_tasks_estimated_minutes",
         ),
         CheckConstraint("status IN ('BACKLOG','TODO','IN_PROGRESS','DONE','CANCELLED')"),
+        CheckConstraint("priority IN ('LOW','MEDIUM','HIGH')", name="ck_tasks_priority"),
         CheckConstraint("rated_by_user_id IS NULL OR rated_by_user_id = evaluator_user_id"),
         CheckConstraint(
             "status <> 'DONE' OR (completed_at IS NOT NULL AND awarded_points IS NOT NULL)"
