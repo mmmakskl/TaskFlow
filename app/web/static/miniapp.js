@@ -107,6 +107,22 @@ function personCard(score, ownId) {
   const percent = Math.max(0, Math.min(100, Math.round(score.net * 100 / score.target)));
   return `<div class="person-card"><div class="person-head"><span class="avatar">${icon("user", 16)}</span>${score.user_id === ownId ? "ТВОЙ ПРОГРЕСС" : esc(score.name.toUpperCase())}</div><div class="person-points">${fmt(score.net)} <small>/ ${fmt(score.target)}</small></div><div class="mini-bar"><i style="width:${percent}%;background:${score.user_id === ownId ? "#3988f7" : "#27b889"}"></i></div></div>`;
 }
+function animateProgressRing(targetPercent) {
+  const ring = document.querySelector(".goal-ring");
+  if (!ring?.style || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ||
+      typeof requestAnimationFrame !== "function") return;
+  ring.style.setProperty("--progress", "0%");
+  let start = null;
+  function frame(time) {
+    if (!ring.isConnected) return;
+    if (start === null) start = time;
+    const position = Math.min(1, (time - start) / 720);
+    const eased = 1 - (1 - position) ** 3;
+    ring.style.setProperty("--progress", `${(targetPercent * eased).toFixed(1)}%`);
+    if (position < 1) requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}
 function localToday() {
   const parts = new Intl.DateTimeFormat("en-US", { timeZone:window.tfTimezone || "Europe/Moscow", year:"numeric", month:"2-digit", day:"2-digit" }).formatToParts(new Date());
   const get = kind => parts.find(part => part.type === kind).value;
@@ -161,6 +177,7 @@ async function homePage(renderToken = renderVersion) {
   if (renderToken !== renderVersion) return;
   const pills = [["all","Все",total],["todo","К выполнению",counts.todo || 0],["in_progress","В работе",counts.in_progress || 0],["backlog","Согласование",counts.backlog || 0],["done","Готово",counts.done_week || 0]];
   document.getElementById("view").innerHTML = `<section class="home-intro"><p class="eyebrow">${esc(data.week.label)}</p><h1>Давайте сделаем<br>этот день продуктивным.</h1><p>Твои задачи и общие планы — в одном месте.</p></section><div class="home-grid"><section class="hero"><h2>Прогресс твоих задач</h2><div class="progress-layout"><div class="goal-ring" style="--progress:${percent}%"><strong>${percent}%</strong><small>готово</small></div><div class="progress-counts"><div><span>Всего задач</span><b>${total}</b></div><div><span>Закрыто за неделю</span><b>${counts.done_week || 0}</b></div><div><span>В работе / к выполнению</span><b>${(counts.in_progress || 0)+(counts.todo || 0)}</b></div><div><span>На согласовании</span><b>${counts.backlog || 0}</b></div></div></div></section><section class="pair-summary"><h2>Двое в деле · баллы</h2>${data.week.scores.map(score => personCard(score, data.user.id)).join("")}</section></div><div class="section-head"><h2>Твои задачи</h2><button class="text-btn" onclick="go('tasks')">Все задачи</button></div><div class="home-filters">${pills.map(([id,label,count]) => `<button class="home-filter ${state.homeFilter===id?"active":""}" onclick="setHomeFilter('${id}')"><b>${count}</b>${label}</button>`).join("")}</div><div class="task-grid">${focus.length ? focus.map(taskRow).join("") : `<div class="empty">В этом статусе пока нет задач.</div>`}</div><p class="preview-caption">Баллы недели учитывают начисления и штрафы. Общая задача приносит баллы обоим.</p>`;
+  animateProgressRing(percent);
 }
 async function tasksPage(renderToken = renderVersion) {
   if (!state.calendarDay) state.calendarDay = localToday();
