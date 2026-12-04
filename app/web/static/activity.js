@@ -4,7 +4,15 @@ const listItems = value => Array.isArray(value) ? value : (value?.items || []);
 const activityUnits = { TASKS: 'задач', TIME: 'мин.', QUANTITY: '' };
 const colors = ['#3988f7', '#27b889', '#9b6bd6', '#e69b38', '#db6777'];
 function morePage() {
-  document.getElementById('view').innerHTML = `<h1 class="page-title">Ещё</h1><p class="sub">Управление и результаты</p><div class="shortcuts">${[['templates','book','Шаблоны'],['stars','chart','Результаты'],['penalties','warning','Штрафы'],['settings','settings','Настройки'],['tags','pin','Теги'],['inbox','inbox','Входящие']].map(([page,glyph,label])=>`<button class="shortcut" onclick="go('${page}')"><span class="tile">${icon(glyph)}</span><span>${label}</span></button>`).join('')}</div>`;
+  const sections = [
+    ['templates','book','Шаблоны','Повторяющиеся задачи и расчёт баллов'],
+    ['stars','chart','Полная статистика','Недели, месяцы и история'],
+    ['penalties','warning','Штрафы','Типы, начисления и история'],
+    ['tags','pin','Теги','Направления и доски активности'],
+    ['inbox','inbox','Входящие','Предложения на согласовании'],
+    ['settings','settings','Настройки','Цель, время и оформление']
+  ];
+  document.getElementById('view').innerHTML = `<p class="eyebrow">ДРУГИЕ РАЗДЕЛЫ</p><h1 class="page-title">Ещё</h1><p class="sub">Всё дополнительное — отдельно от ежедневных задач.</p><div class="more-grid">${sections.map(([page,glyph,label,description])=>`<button class="more-item" onclick="go('${page}')"><span class="tile">${icon(glyph)}</span><span><strong>${label}</strong><small>${description}</small></span>${icon('arrow',16)}</button>`).join('')}</div>`;
 }
 async function tagsPage(renderToken = renderVersion) {
   const tags = listItems(await api('/api/miniapp/tags'));

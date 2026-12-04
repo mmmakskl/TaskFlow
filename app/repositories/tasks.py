@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import builtins
 from dataclasses import dataclass
+from datetime import datetime
 
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.sql.elements import ColumnElement
@@ -29,6 +30,7 @@ FILTERS = {
     "all": ("BACKLOG", "TODO", "IN_PROGRESS"),
     "active": ("BACKLOG", "TODO", "IN_PROGRESS"),
     "work": ("IN_PROGRESS",),
+    "todo": ("TODO",),
     "backlog": ("BACKLOG",),
     "done": ("DONE",),
     "archive": ("CANCELLED",),
@@ -73,6 +75,52 @@ class TaskRepository(Repository):
             select(Task).where(*conditions).order_by(rank, Task.id.desc()).offset(page * 5).limit(5)
         )
         return list(rows), count
+
+    async def calendar_day(
+        self, actor: User, start: datetime, end: datetime, page: int = 0
+    ) -> tuple[list[Task], int]:
+        """Visible due, completed, and overdue tasks for one local calendar day."""
+        if not 0 <= page <= 100000:
+            raise DomainError("Недопустимая страница.")
+        active = Task.status.in_(("BACKLOG", "TODO", "IN_PROGRESS"))
+        late = active & (Task.deadline < start)
+        relevant = or_(
+            active & (Task.deadline >= start) & (Task.deadline < end),
+            late,
+            (Task.status == "DONE") & (Task.completed_at >= start) & (Task.completed_at < end),
+        )
+        conditions = (Task.deleted_at.is_(None), self.visible(), relevant)
+        count = int(await self.session.scalar(select(func.count(Task.id)).where(*conditions)) or 0)
+        page = min(page, max(0, (count - 1) // 20))
+        rows = await self.session.scalars(
+            select(Task)
+            .where(*conditions)
+            .order_by(case((late, 0), else_=1), Task.deadline.asc().nulls_last(), Task.id.desc())
+            .offset(page * 20)
+            .limit(20)
+        )
+        return list(rows), count
+
+    async def dashboard_counts(
+        self, actor: User, week_start: datetime, week_end: datetime
+    ) -> dict[str, int]:
+        conditions = (self.scope(actor, "mine"), Task.deleted_at.is_(None), self.visible())
+        rows = await self.session.execute(
+            select(Task.status, func.count(Task.id)).where(*conditions).group_by(Task.status)
+        )
+        counts = {status.lower(): int(count) for status, count in rows}
+        counts["done_week"] = int(
+            await self.session.scalar(
+                select(func.count(Task.id)).where(
+                    *conditions,
+                    Task.status == "DONE",
+                    Task.completed_at >= week_start,
+                    Task.completed_at < week_end,
+                )
+            )
+            or 0
+        )
+        return counts
 
     async def list(
         self,

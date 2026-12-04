@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
 from app.models import User
@@ -51,6 +51,33 @@ class ResultService(AuthorizedService):
                 for user in users
             ]
             output.append((date, week_label(start, end, timezone), scores))
+        return output
+
+    async def monthly(
+        self, months: int = 6, at: datetime | None = None
+    ) -> list[tuple[str, list[tuple[User, int, int]]]]:
+        if type(months) is not int or months not in (3, 6, 12):
+            raise DomainError("Недопустимый период статистики.")
+        zone = ZoneInfo(self.settings.default_timezone)
+        now = (at or utcnow()).astimezone(zone)
+        users = await self.user_repo.participants()
+        output = []
+        for offset in range(months - 1, -1, -1):
+            month_index = now.year * 12 + now.month - 1 - offset
+            year, zero_month = divmod(month_index, 12)
+            next_year, next_zero_month = divmod(month_index + 1, 12)
+            start = datetime(year, zero_month + 1, 1, tzinfo=zone).astimezone(UTC)
+            end = datetime(next_year, next_zero_month + 1, 1, tzinfo=zone).astimezone(UTC)
+            totals = await self.repo.totals(start, end)
+            scores = [
+                (
+                    user,
+                    totals.get(user.id, {}).get("task", 0),
+                    -totals.get(user.id, {}).get("penalty", 0),
+                )
+                for user in users
+            ]
+            output.append((f"{year}-{zero_month + 1:02d}", scores))
         return output
 
     async def history(

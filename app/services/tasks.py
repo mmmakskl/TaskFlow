@@ -86,6 +86,7 @@ class TaskService(AuthorizedService):
         parent_task_id: int | None = None,
         parent_version: int | None = None,
         tag_ids: list[int] | None = None,
+        priority: str = "MEDIUM",
     ) -> Task:
         actor = await self.actor(actor)
         key = operation_key(key)
@@ -97,6 +98,8 @@ class TaskService(AuthorizedService):
                 raise DomainError("Доступ запрещён.")
             return existing
         title = text_field(title, 200, "Название")
+        if priority not in ("LOW", "MEDIUM", "HIGH"):
+            raise DomainError("Недопустимый приоритет.")
         if comment is not None:
             comment = text_field(comment, 1500, "Комментарий")
         if deadline is not None and (not isinstance(deadline, datetime) or deadline.tzinfo is None):
@@ -193,6 +196,7 @@ class TaskService(AuthorizedService):
                 else None
             ),
             status="TODO" if auto else "BACKLOG",
+            priority=priority,
             rated_points=proposal if auto else None,
             rating_source="TEMPLATE" if auto else None,
             rated_at=utcnow() if auto else None,
@@ -747,6 +751,8 @@ class TaskService(AuthorizedService):
                 task.deadline = value
             elif field == "estimated_minutes":
                 task.estimated_minutes = estimated_minutes(value)
+            elif field == "priority" and value in ("LOW", "MEDIUM", "HIGH"):
+                task.priority = value
             else:
                 raise DomainError("Недопустимое поле.")
         semantic = old["title"] != task.title or old["estimated_minutes"] != task.estimated_minutes
@@ -869,6 +875,7 @@ class TaskService(AuthorizedService):
             "deadline": str(task.deadline),
             "estimated_minutes": task.estimated_minutes,
             "status": task.status,
+            "priority": task.priority,
             "proposed_points": task.proposed_points,
             "proposal_by_user_id": task.proposal_by_user_id,
             "evaluator_user_id": task.evaluator_user_id,

@@ -11,8 +11,6 @@ pytestmark = pytest.mark.integration
 
 
 async def test_populated_0008_upgrade_preserves_data_and_refuses_lossy_downgrade(factory, settings):
-    code, output = await alembic(settings, "downgrade", "0008")
-    assert code == 0, output
     async with factory.begin() as session:
         repo = TaskRepository(session)
         owner, peer = await repo.users()
@@ -30,8 +28,12 @@ async def test_populated_0008_upgrade_preserves_data_and_refuses_lossy_downgrade
                 for table in ("tasks", "task_templates", "score_events")
             ]
 
+    code, output = await alembic(settings, "downgrade", "0009")
+    assert code == 0, output
     before = await snapshot()
     assert all(before)
+    code, output = await alembic(settings, "downgrade", "0008")
+    assert code == 0, output
     code, output = await alembic(settings, "upgrade", "0009")
     assert code == 0, output
     assert await snapshot() == before

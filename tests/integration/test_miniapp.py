@@ -2,7 +2,9 @@ import hashlib
 import hmac
 import json
 import time
+from datetime import datetime, timedelta
 from urllib.parse import urlencode
+from zoneinfo import ZoneInfo
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -10,6 +12,81 @@ from httpx import ASGITransport, AsyncClient
 from app.web.application import create_app
 
 pytestmark = pytest.mark.integration
+
+
+async def test_priority_calendar_and_monthly_results(factory, settings) -> None:
+    app = create_app(settings, session_factory=factory, workers=False)
+    me = {"Authorization": f"tma {init_data(settings, settings.user_max_id)}"}
+    peer = {"Authorization": f"tma {init_data(settings, settings.user_vika_id)}"}
+    today = datetime.now(ZoneInfo(settings.default_timezone)).date()
+    yesterday = today - timedelta(days=1)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        assert (await client.get(f"/api/miniapp/tasks/calendar?day={today}")).status_code == 401
+        overdue = await client.post(
+            "/api/miniapp/tasks",
+            headers=me,
+            json={
+                "title": "Просроченная",
+                "priority": "HIGH",
+                "deadline": str(yesterday),
+                "operation_key": "calendar-overdue",
+            },
+        )
+        assert overdue.status_code == 201, overdue.text
+        assert overdue.json()["priority"] == "HIGH"
+        due = await client.post(
+            "/api/miniapp/tasks",
+            headers=me,
+            json={
+                "title": "Срок сегодня",
+                "priority": "LOW",
+                "deadline": str(today),
+                "operation_key": "calendar-due",
+            },
+        )
+        assert due.status_code == 201, due.text
+        edited = await client.patch(
+            f"/api/miniapp/tasks/{due.json()['id']}",
+            headers=me,
+            json={"version": due.json()["version"], "priority": "MEDIUM"},
+        )
+        assert edited.status_code == 200, edited.text
+        assert edited.json()["priority"] == "MEDIUM"
+        assert (
+            await client.post(
+                "/api/miniapp/tasks",
+                headers=me,
+                json={"title": "Ошибка", "priority": "URGENT", "operation_key": "calendar-invalid"},
+            )
+        ).status_code == 422
+        rated = await client.post(
+            f"/api/miniapp/tasks/{due.json()['id']}/actions",
+            headers=peer,
+            json={"version": edited.json()["version"], "status": "RATE", "points": 100},
+        )
+        assert rated.status_code == 200, rated.text
+        todo_list = await client.get("/api/miniapp/tasks?filter=todo", headers=me)
+        assert todo_list.status_code == 200, todo_list.text
+        assert [item["id"] for item in todo_list.json()["items"]] == [due.json()["id"]]
+        done = await client.post(
+            f"/api/miniapp/tasks/{due.json()['id']}/actions",
+            headers=me,
+            json={"version": rated.json()["version"], "status": "DONE"},
+        )
+        assert done.status_code == 200, done.text
+        calendar = await client.get(f"/api/miniapp/tasks/calendar?day={today}", headers=me)
+        assert calendar.status_code == 200, calendar.text
+        assert [item["title"] for item in calendar.json()["items"]][:2] == [
+            "Просроченная",
+            "Срок сегодня",
+        ]
+        assert calendar.json()["items"][1]["status"] == "DONE"
+        bootstrap = (await client.get("/api/miniapp/bootstrap", headers=me)).json()
+        assert bootstrap["status_counts"]["done_week"] == 1
+        months = await client.get("/api/miniapp/results/monthly?months=6", headers=me)
+        assert months.status_code == 200, months.text
+        assert len(months.json()["months"]) == 6
+        assert months.json()["months"][-1]["scores"][0]["earned"] == 100
 
 
 def init_data(settings, telegram_id: int) -> str:
