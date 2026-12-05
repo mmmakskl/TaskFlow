@@ -19,7 +19,7 @@ function element() {
   };
 }
 
-function harness() {
+function harness(ownNet = 0, ownTarget = 100) {
   const nodes = Object.fromEntries(
     ['view', 'nav', 'modal', 'modalWrap', 'toast', 'themeToggle', 'profileName', 'confirmAction']
       .map(id => [id, element()])
@@ -72,7 +72,7 @@ function harness() {
       if (url === '/api/miniapp/bootstrap') return { ok: true, status: 200, json: async () => ({
         user: { id: 1, name: 'Макс', timezone: 'Europe/Moscow' },
         week: { label: 'Эта неделя', scores: [
-          { user_id: 1, name: 'Макс', net: 0, target: 100, earned: 0, lost: 0 },
+          { user_id: 1, name: 'Макс', net: ownNet, target: ownTarget, earned: ownNet, lost: 0 },
           { user_id: 2, name: 'Вика', net: 0, target: 100, earned: 0, lost: 0 },
         ] },
         active_preview: [task], active_count: 1, pending_count: 0,
@@ -211,3 +211,13 @@ test('search begins across all participants and statuses and restores filters wh
   assert.equal(vm.runInContext('state.scope', context), 'mine');
   assert.equal(vm.runInContext('state.filter', context), 'active');
 });
+
+for (const [net, target, expected] of [[9550,10000,96],[12000,10000,100],[-100,10000,0],[100,0,0]]) {
+  test(`home ring uses weekly points: ${net}/${target}`, async () => {
+    const {context,nodes} = harness(net,target);
+    vm.runInContext("state.page = 'home'", context);
+    await vm.runInContext('render()', context);
+    assert.match(nodes.view.innerHTML, new RegExp(`<strong>${expected}%</strong>`));
+    assert.match(nodes.view.innerHTML, /Недельная цель по баллам/);
+  });
+}
