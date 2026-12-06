@@ -76,11 +76,8 @@ async def test_priority_calendar_and_monthly_results(factory, settings) -> None:
         assert done.status_code == 200, done.text
         calendar = await client.get(f"/api/miniapp/tasks/calendar?day={today}", headers=me)
         assert calendar.status_code == 200, calendar.text
-        assert [item["title"] for item in calendar.json()["items"]][:2] == [
-            "Просроченная",
-            "Срок сегодня",
-        ]
-        assert calendar.json()["items"][1]["status"] == "DONE"
+        assert [item["title"] for item in calendar.json()["items"]] == ["Срок сегодня"]
+        assert calendar.json()["items"][0]["status"] == "DONE"
         bootstrap = (await client.get("/api/miniapp/bootstrap", headers=me)).json()
         assert bootstrap["status_counts"]["done_week"] == 1
         months = await client.get("/api/miniapp/results/monthly?months=6", headers=me)
@@ -330,7 +327,7 @@ async def test_miniapp_epics_subtasks_links_and_progress(factory, settings) -> N
         listing = await client.get("/api/miniapp/tasks?scope=mine&filter=all", headers=headers_max)
         listed_epic = next(row for row in listing.json()["items"] if row["id"] == epic["id"])
         assert listed_epic["subtask_summary"]["count"] == 1
-        assert all(row["id"] != child["id"] for row in listing.json()["items"])
+        assert any(row["id"] == child["id"] for row in listing.json()["items"])
 
         existing_response = await client.post(
             "/api/miniapp/tasks",

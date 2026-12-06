@@ -28,6 +28,7 @@ class TaskSummary:
 
 FILTERS = {
     "all": ("BACKLOG", "TODO", "IN_PROGRESS"),
+    "any": ("BACKLOG", "TODO", "IN_PROGRESS", "DONE", "CANCELLED"),
     "active": ("BACKLOG", "TODO", "IN_PROGRESS"),
     "work": ("IN_PROGRESS",),
     "todo": ("TODO",),
@@ -79,14 +80,13 @@ class TaskRepository(Repository):
     async def calendar_day(
         self, actor: User, start: datetime, end: datetime, page: int = 0
     ) -> tuple[list[Task], int]:
-        """Visible due, completed, and overdue tasks for one local calendar day."""
+        """Visible tasks due or completed on one local calendar day."""
         if not 0 <= page <= 100000:
             raise DomainError("Недопустимая страница.")
         active = Task.status.in_(("BACKLOG", "TODO", "IN_PROGRESS"))
         late = active & (Task.deadline < start)
         relevant = or_(
-            active & (Task.deadline >= start) & (Task.deadline < end),
-            late,
+            (Task.deadline >= start) & (Task.deadline < end),
             (Task.status == "DONE") & (Task.completed_at >= start) & (Task.completed_at < end),
         )
         conditions = (Task.deleted_at.is_(None), self.visible(), relevant)
@@ -131,6 +131,7 @@ class TaskRepository(Repository):
         scope: str = "mine",
         tag_id: int | None = None,
         search: str | None = None,
+        include_subtasks: bool = False,
     ) -> tuple[list[Task], int]:
         if type(page) is not int or not 0 <= page <= 100000 or filter_name not in FILTERS:
             raise DomainError("Недопустимая страница.")
@@ -152,7 +153,7 @@ class TaskRepository(Repository):
         if term:
             escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             conditions += (Task.title.ilike(f"%{escaped}%", escape="\\"),)
-        if not pending and not term:
+        if not pending and not term and not include_subtasks:
             conditions += (Task.parent_task_id.is_(None),)
         if filter_name == "overdue" and not pending:
             conditions += (

@@ -88,7 +88,7 @@ function harness(ownNet = 0, ownTarget = 100) {
     Intl,
   });
   vm.runInContext(source, context);
-  vm.runInContext("window.Telegram.WebApp.initData = 'valid'; state.page = 'tasks'; state.scope = 'mine'; state.filter = 'active'; state.pageIndex = 2; state.calendarAll = true", context);
+  vm.runInContext("window.Telegram.WebApp.initData = 'valid'; state.page = 'tasks'; state.scope = 'mine'; state.filter = 'active'; state.pageIndex = 2", context);
   return { context, nodes, task, requests, setFailAction: value => { failAction = value; } };
 }
 
@@ -221,3 +221,11 @@ for (const [net, target, expected] of [[9550,10000,96],[12000,10000,100],[-100,1
     assert.match(nodes.view.innerHTML, /Недельная цель по баллам/);
   });
 }
+
+test('tasks initially show every date and switch to a day only after selection', async () => {
+  const {context,requests} = harness();
+  assert.equal(vm.runInContext('state.calendarAll',context),true);
+  await vm.runInContext('render()',context);
+  assert.ok(requests.some(r=>r.url.startsWith('/api/miniapp/tasks?')));
+  assert.ok(!requests.some(r=>r.url.includes('/tasks/calendar')));
+});
