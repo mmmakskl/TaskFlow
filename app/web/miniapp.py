@@ -410,7 +410,13 @@ def create_router(settings: Settings, factory: async_sessionmaker[AsyncSession])
     ) -> dict[str, Any]:
         task_service, _, _ = services(session)
         rows, count = await task_service.repo.list(
-            actor, filter_name, page, scope=scope, tag_id=tag_id, search=search
+            actor,
+            filter_name,
+            page,
+            scope=scope,
+            tag_id=tag_id,
+            search=search,
+            include_subtasks=True,
         )
         participants = await task_service.user_repo.participants()
         names = {user.id: user.display_name for user in participants}

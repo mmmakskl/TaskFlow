@@ -327,7 +327,7 @@ async def test_miniapp_epics_subtasks_links_and_progress(factory, settings) -> N
         listing = await client.get("/api/miniapp/tasks?scope=mine&filter=all", headers=headers_max)
         listed_epic = next(row for row in listing.json()["items"] if row["id"] == epic["id"])
         assert listed_epic["subtask_summary"]["count"] == 1
-        assert all(row["id"] != child["id"] for row in listing.json()["items"])
+        assert any(row["id"] == child["id"] for row in listing.json()["items"])
 
         existing_response = await client.post(
             "/api/miniapp/tasks",

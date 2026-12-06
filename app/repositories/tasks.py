@@ -28,6 +28,7 @@ class TaskSummary:
 
 FILTERS = {
     "all": ("BACKLOG", "TODO", "IN_PROGRESS"),
+    "any": ("BACKLOG", "TODO", "IN_PROGRESS", "DONE", "CANCELLED"),
     "active": ("BACKLOG", "TODO", "IN_PROGRESS"),
     "work": ("IN_PROGRESS",),
     "todo": ("TODO",),
@@ -130,6 +131,7 @@ class TaskRepository(Repository):
         scope: str = "mine",
         tag_id: int | None = None,
         search: str | None = None,
+        include_subtasks: bool = False,
     ) -> tuple[list[Task], int]:
         if type(page) is not int or not 0 <= page <= 100000 or filter_name not in FILTERS:
             raise DomainError("Недопустимая страница.")
@@ -151,7 +153,7 @@ class TaskRepository(Repository):
         if term:
             escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             conditions += (Task.title.ilike(f"%{escaped}%", escape="\\"),)
-        if not pending and not term:
+        if not pending and not term and not include_subtasks:
             conditions += (Task.parent_task_id.is_(None),)
         if filter_name == "overdue" and not pending:
             conditions += (

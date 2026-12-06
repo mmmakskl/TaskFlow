@@ -1,7 +1,7 @@
 const tg = window.Telegram?.WebApp;
 let renderVersion = 0;
 let modalRequest = 0;
-const state = { page: "home", scope: "mine", filter: "all", pageIndex: 0, templatePage: 0, week: 0, historyPage: 0, homeFilter: "all", calendarDay: null, calendarPage: 0, calendarAll: true };
+const state = { page: "home", scope: "mine", filter: "all", pageIndex: 0, templatePage: 0, week: 0, historyPage: 0, homeFilter: "all", homePageIndex: 0, calendarDay: null, calendarPage: 0, calendarAll: true };
 const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
 const fmt = value => Number(value || 0).toLocaleString("ru-RU");
 const requestKey = () => crypto.randomUUID();
@@ -141,7 +141,7 @@ function calendarDays(day) {
 function chooseCalendarDay(day) { state.calendarDay = day; state.calendarAll = false; state.calendarPage = 0; render(); }
 function shiftCalendarWeek(offset) { state.calendarDay = moveCalendarDay(state.calendarDay || localToday(), offset * 7); state.calendarPage = 0; render(); }
 function showAllCalendarDays() { state.calendarAll = true; state.pageIndex = 0; render(); }
-function setHomeFilter(value) { state.homeFilter = value; render(); }
+function setHomeFilter(value) { state.homeFilter = value; state.homePageIndex = 0; render(); }
 function calendarTaskVisible(task) {
   const current = document.getElementById("profileName").textContent;
   if (state.scope === "mine" && !(task.owner === current || task.kind === "SHARED")) return false;
@@ -165,18 +165,15 @@ async function homePage(renderToken = renderVersion) {
   document.getElementById("profileName").textContent = data.user.name;
   const own = data.week.scores.find(score => score.user_id === data.user.id);
   const counts = data.status_counts || {};
-  const total = ["backlog","todo","in_progress","done"].reduce((sum, status) => sum + (counts[status] || 0), 0);
+  const total = ["backlog","todo","in_progress","done","cancelled"].reduce((sum, status) => sum + (counts[status] || 0), 0);
   const percent = own?.target > 0 ? Math.max(0, Math.min(100, Math.round(own.net * 100 / own.target))) : 0;
-  const active = data.active_preview || [];
-  let focus = active;
-  const filterName = {todo:"todo",in_progress:"work",backlog:"backlog",done:"done"}[state.homeFilter];
-  if (filterName) {
-    const response = await api(`/api/miniapp/tasks?scope=mine&filter=${filterName}&page=0`);
-    focus = response.items;
-  }
+  const filterName = {all:"any",todo:"todo",in_progress:"work",backlog:"backlog",done:"done",archive:"archive"}[state.homeFilter] || "any";
+  const response = await api(`/api/miniapp/tasks?scope=mine&filter=${filterName}&page=${state.homePageIndex}`);
+  const focus = response.items;
+  state.homePageIndex = response.page;
   if (renderToken !== renderVersion) return;
-  const pills = [["all","Все",total],["todo","К выполнению",counts.todo || 0],["in_progress","В работе",counts.in_progress || 0],["backlog","Согласование",counts.backlog || 0],["done","Готово",counts.done_week || 0]];
-  document.getElementById("view").innerHTML = `<section class="home-intro"><p class="eyebrow">${esc(data.week.label)}</p><h1>Давайте сделаем<br>этот день продуктивным.</h1><p>Твои задачи и общие планы — в одном месте.</p></section><div class="home-grid"><section class="hero"><h2>Недельная цель по баллам</h2><div class="progress-layout"><div class="goal-ring" style="--progress:${percent}%"><strong>${percent}%</strong><small>цели</small></div><div class="progress-counts"><div><span>Всего задач</span><b>${total}</b></div><div><span>Закрыто за неделю</span><b>${counts.done_week || 0}</b></div><div><span>В работе / к выполнению</span><b>${(counts.in_progress || 0)+(counts.todo || 0)}</b></div><div><span>На согласовании</span><b>${counts.backlog || 0}</b></div></div></div></section><section class="pair-summary"><h2>Двое в деле · баллы</h2>${data.week.scores.map(score => personCard(score, data.user.id)).join("")}</section></div><div class="section-head"><h2>Твои задачи</h2><button class="text-btn" onclick="go('tasks')">Все задачи</button></div><div class="home-filters">${pills.map(([id,label,count]) => `<button class="home-filter ${state.homeFilter===id?"active":""}" onclick="setHomeFilter('${id}')"><b>${count}</b>${label}</button>`).join("")}</div><div class="task-grid">${focus.length ? focus.map(taskRow).join("") : `<div class="empty">В этом статусе пока нет задач.</div>`}</div><p class="preview-caption">Баллы недели учитывают начисления и штрафы. Общая задача приносит баллы обоим.</p>`;
+  const pills = [["all","Все",total],["todo","К выполнению",counts.todo || 0],["in_progress","В работе",counts.in_progress || 0],["backlog","Согласование",counts.backlog || 0],["done","Готово",counts.done || 0],["archive","Архив",counts.cancelled || 0]];
+  document.getElementById("view").innerHTML = `<p class="eyebrow">${esc(data.week.label)}</p><div class="home-grid"><section class="hero"><h2>Недельная цель по баллам</h2><div class="progress-layout"><div class="goal-ring" style="--progress:${percent}%"><strong>${percent}%</strong><small>цели</small></div><div class="progress-counts"><div><span>Всего задач</span><b>${total}</b></div><div><span>Закрыто за неделю</span><b>${counts.done_week || 0}</b></div><div><span>В работе / к выполнению</span><b>${(counts.in_progress || 0)+(counts.todo || 0)}</b></div><div><span>На согласовании</span><b>${counts.backlog || 0}</b></div></div></div></section><section class="pair-summary"><h2>Двое в деле · баллы</h2>${data.week.scores.map(score => personCard(score, data.user.id)).join("")}</section></div><div class="section-head"><h2>Твои задачи</h2><button class="text-btn" onclick="go('tasks')">Все задачи</button></div><div class="home-filters">${pills.map(([id,label,count]) => `<button class="home-filter ${state.homeFilter===id?"active":""}" onclick="setHomeFilter('${id}')"><b>${count}</b>${label}</button>`).join("")}</div><div class="task-grid">${focus.length ? focus.map(taskRow).join("") : `<div class="empty">В этом статусе пока нет задач.</div>`}</div><div class="modal-actions"><button class="secondary" ${state.homePageIndex<=0?"disabled":""} onclick="state.homePageIndex--;render()">← Назад</button><span>${state.homePageIndex+1} · ${Math.max(1,Math.ceil(response.count/5))}</span><button class="secondary" ${(state.homePageIndex+1)*5>=response.count?"disabled":""} onclick="state.homePageIndex++;render()">Далее →</button></div>`;
   animateProgressRing(percent);
 }
 async function tasksPage(renderToken = renderVersion) {
