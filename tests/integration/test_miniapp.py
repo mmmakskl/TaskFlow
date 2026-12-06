@@ -191,7 +191,7 @@ async def test_miniapp_searches_all_task_titles(factory, settings) -> None:
         assert child_result["count"] == 1
         assert child_result["items"][0]["parent_task_id"] == epic.json()["id"]
 
-        # The task-list search keeps the global search's terminal tasks and subtasks.
+        # The task-list search keeps terminal tasks, but shows only parent tasks.
         global_cancelled = await client.get(
             "/api/miniapp/tasks",
             params={"scope": "all", "filter": "all", "search": "диплом"},
@@ -205,7 +205,14 @@ async def test_miniapp_searches_all_task_titles(factory, settings) -> None:
             headers=peer_headers,
         )
         assert global_child.status_code == 200
-        assert global_child.json()["items"][0]["id"] == child.json()["id"]
+        assert global_child.json()["count"] == 0
+        home_child = await client.get(
+            "/api/miniapp/tasks",
+            params={"scope": "all", "filter": "all", "search": "особая", "include_subtasks": True},
+            headers=peer_headers,
+        )
+        assert home_child.status_code == 200
+        assert home_child.json()["items"][0]["id"] == child.json()["id"]
         filtered = await client.get(
             "/api/miniapp/tasks",
             params={"scope": "all", "filter": "done", "search": "особая"},
@@ -310,6 +317,7 @@ async def test_miniapp_epics_subtasks_links_and_progress(factory, settings) -> N
                 "operation_key": "api-subtask",
                 "parent_task_id": epic["id"],
                 "parent_version": approved.json()["version"],
+                "deadline": str(datetime.now(ZoneInfo(settings.default_timezone)).date()),
             },
         )
         assert child_response.status_code == 201, child_response.text
@@ -327,7 +335,19 @@ async def test_miniapp_epics_subtasks_links_and_progress(factory, settings) -> N
         listing = await client.get("/api/miniapp/tasks?scope=mine&filter=all", headers=headers_max)
         listed_epic = next(row for row in listing.json()["items"] if row["id"] == epic["id"])
         assert listed_epic["subtask_summary"]["count"] == 1
-        assert any(row["id"] == child["id"] for row in listing.json()["items"])
+        assert all(row["id"] != child["id"] for row in listing.json()["items"])
+        home_list = await client.get(
+            "/api/miniapp/tasks?scope=mine&filter=all&include_subtasks=true",
+            headers=headers_max,
+        )
+        assert any(row["id"] == child["id"] for row in home_list.json()["items"])
+        calendar = await client.get(
+            "/api/miniapp/tasks/calendar",
+            params={"day": str(datetime.now(ZoneInfo(settings.default_timezone)).date())},
+            headers=headers_max,
+        )
+        assert calendar.status_code == 200
+        assert all(row["id"] != child["id"] for row in calendar.json()["items"])
 
         existing_response = await client.post(
             "/api/miniapp/tasks",

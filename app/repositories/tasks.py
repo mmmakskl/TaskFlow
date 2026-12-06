@@ -89,7 +89,12 @@ class TaskRepository(Repository):
             (Task.deadline >= start) & (Task.deadline < end),
             (Task.status == "DONE") & (Task.completed_at >= start) & (Task.completed_at < end),
         )
-        conditions = (Task.deleted_at.is_(None), self.visible(), relevant)
+        conditions = (
+            Task.deleted_at.is_(None),
+            Task.parent_task_id.is_(None),
+            self.visible(),
+            relevant,
+        )
         count = int(await self.session.scalar(select(func.count(Task.id)).where(*conditions)) or 0)
         page = min(page, max(0, (count - 1) // 20))
         rows = await self.session.scalars(
@@ -153,7 +158,7 @@ class TaskRepository(Repository):
         if term:
             escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             conditions += (Task.title.ilike(f"%{escaped}%", escape="\\"),)
-        if not pending and not term and not include_subtasks:
+        if not pending and not include_subtasks:
             conditions += (Task.parent_task_id.is_(None),)
         if filter_name == "overdue" and not pending:
             conditions += (

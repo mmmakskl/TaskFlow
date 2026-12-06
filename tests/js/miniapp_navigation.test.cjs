@@ -130,6 +130,20 @@ test('status change from the overview keeps the subtask open above the overview'
   assert.equal(vm.runInContext('state.page', context), 'home');
 });
 
+test('home requests subtasks while the full task list requests parent tasks', async () => {
+  const { context, requests } = harness();
+  vm.runInContext("state.page = 'home'", context);
+  await vm.runInContext('render()', context);
+  const homeRequest = requests.find(request => request.url.startsWith('/api/miniapp/tasks?'));
+  assert.equal(new URL(homeRequest.url, 'http://test').searchParams.get('include_subtasks'), 'true');
+
+  requests.length = 0;
+  vm.runInContext("state.page = 'tasks'", context);
+  await vm.runInContext('render()', context);
+  const taskRequest = requests.find(request => request.url.startsWith('/api/miniapp/tasks?'));
+  assert.equal(new URL(taskRequest.url, 'http://test').searchParams.has('include_subtasks'), false);
+});
+
 test('confirmed completion returns to the updated subtask card', async () => {
   const { context, nodes, requests } = harness();
   await vm.runInContext('taskDetail(12)', context);
