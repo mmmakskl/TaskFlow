@@ -79,14 +79,13 @@ class TaskRepository(Repository):
     async def calendar_day(
         self, actor: User, start: datetime, end: datetime, page: int = 0
     ) -> tuple[list[Task], int]:
-        """Visible due, completed, and overdue tasks for one local calendar day."""
+        """Visible tasks due or completed on one local calendar day."""
         if not 0 <= page <= 100000:
             raise DomainError("Недопустимая страница.")
         active = Task.status.in_(("BACKLOG", "TODO", "IN_PROGRESS"))
         late = active & (Task.deadline < start)
         relevant = or_(
-            active & (Task.deadline >= start) & (Task.deadline < end),
-            late,
+            (Task.deadline >= start) & (Task.deadline < end),
             (Task.status == "DONE") & (Task.completed_at >= start) & (Task.completed_at < end),
         )
         conditions = (Task.deleted_at.is_(None), self.visible(), relevant)
