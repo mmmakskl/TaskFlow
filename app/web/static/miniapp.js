@@ -168,7 +168,7 @@ async function homePage(renderToken = renderVersion) {
   const total = ["backlog","todo","in_progress","done","cancelled"].reduce((sum, status) => sum + (counts[status] || 0), 0);
   const percent = own?.target > 0 ? Math.max(0, Math.min(100, Math.round(own.net * 100 / own.target))) : 0;
   const filterName = {all:"any",todo:"todo",in_progress:"work",backlog:"backlog",done:"done",archive:"archive"}[state.homeFilter] || "any";
-  const response = await api(`/api/miniapp/tasks?scope=mine&filter=${filterName}&page=${state.homePageIndex}`);
+  const response = await api(`/api/miniapp/tasks?scope=mine&filter=${filterName}&page=${state.homePageIndex}&include_subtasks=true`);
   const focus = response.items;
   state.homePageIndex = response.page;
   if (renderToken !== renderVersion) return;

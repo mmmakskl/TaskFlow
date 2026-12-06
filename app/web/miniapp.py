@@ -403,6 +403,7 @@ def create_router(settings: Settings, factory: async_sessionmaker[AsyncSession])
         scope: str = Query(default="mine"),
         tag_id: int | None = Query(default=None, ge=1),
         search: str | None = Query(default=None, max_length=200),
+        include_subtasks: bool = Query(default=False),
         filter_name: str = Query(default="all", alias="filter"),
         page: int = Query(default=0, ge=0, le=100000),
         actor: User = Depends(actor_dependency),
@@ -416,7 +417,7 @@ def create_router(settings: Settings, factory: async_sessionmaker[AsyncSession])
             scope=scope,
             tag_id=tag_id,
             search=search,
-            include_subtasks=True,
+            include_subtasks=include_subtasks,
         )
         participants = await task_service.user_repo.participants()
         names = {user.id: user.display_name for user in participants}
